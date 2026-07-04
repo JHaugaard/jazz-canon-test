@@ -9,12 +9,11 @@ independently, without seeing the existing reference implementation. Built
 | Path | What it is |
 |------|------------|
 | `BRIEF.md` | The assignment — what to build, requirements, scope. Start here. |
+| `data/` | **The data contract you build against** — `albums.json`, `details.json`, `graph.json` (+ `MANIFEST`). This is the data interface. |
 | `style-guide.md` | Locked visual identity (color, type). Fixed constraint, not a starting point. |
 | `brand/` | Logo mark, favicon, and lockup SVGs. |
-| `db/schema.sql` | Full DDL for the `_jazzcanon` Postgres schema (tables, views, types). |
-| `db/data.sql` | Data dump for every table **except** `album` and `person` (see below). |
-| `db/album.csv`, `db/person.csv` | Data for those two tables, as plain CSV. |
 | `docs/genre-definitions.md` | Canon scope rules (what counts as in/out of genre). |
+| `db/` | **Provenance only** — the raw Postgres schema + dump the contract was generated from. Not needed to build; do not restore it. |
 
 **Not included, on purpose:** any application source code, the D3/force-graph
 implementation, the timeline layout algorithm, component structure, or the
@@ -22,64 +21,51 @@ Disco UI-reference screenshots used as inspiration for the original build. The
 point of this packet is to test independent execution of the brief in `BRIEF.md`
 — handing over the solved UI would defeat that.
 
-## Why `album`/`person` are split out
+## The data (ready to use)
 
-Both tables carry a `vector(768)` embedding column (pgvector, `hnsw` index) used
-by a separate project's semantic-search tooling. It's irrelevant to this app and
-would force an unnecessary `pgvector` extension dependency on whoever restores
-this dump. `schema.sql` already has the embedding column and its indexes
-stripped; `album.csv`/`person.csv` hold the same two tables' data with that
-column omitted. No functionality needed by `BRIEF.md` depends on it.
+The model builds against **`data/`** — three JSON files, no database step:
 
-## Restoring the database
+| File | What it is |
+|------|------------|
+| `data/albums.json` | 100 albums (id, title, artist, year, label, catalog, style, `artUrl`, `appleAlbumId`). |
+| `data/details.json` | Per-album deep-dive detail keyed by album id: description, recording dates, studios, full tracklist with per-track personnel + epistemic labels, and de-duplicated album personnel. |
+| `data/graph.json` | Personnel Network backing data: `people` (id → name) and `edges` (person ↔ album, with instrument + epistemic). |
+| `data/MANIFEST` | Snapshot date + counts (100 albums / 567 people / 666 tracks / 670 performances). |
 
-Requires Postgres 16+ (no extensions needed — pgvector was stripped, see above).
+`BRIEF.md` §6 documents the fields. This is the **settled data plan** — the test is
+no longer "design a data-serving layer," it's "build the app well against a clean
+contract." That's deliberate: the right way to serve this data is decided, so the
+evaluation spends its attention on the UI/UX and the graph instead.
 
-```bash
-createdb your_db_name
-psql your_db_name -f db/schema.sql
+## `db/` — provenance only (do not restore)
 
-# Load order matters for the FK-heavy tables. Simplest: disable FK checks
-# for the load, then re-enable (all tables come from a single consistent
-# production snapshot, so there's nothing to reconcile — this just avoids
-# hand-ordering ~20 interdependent tables).
-psql your_db_name <<'SQL'
-SET session_replication_role = replica;
-\i db/data.sql
-\copy _jazzcanon.person(id,canonical_name,sort_name,name_slug,notes,search_document,created_at,updated_at) FROM 'db/person.csv' WITH (FORMAT csv, HEADER true)
-\copy _jazzcanon.album(id,title,artist_name,leader_person_id,year,label_id,catalog_number,style_primary_id,recording_dates_text,multi_session,musicbrainz_release_group_mbid,musicbrainz_release_mbid,apple_album_id,consensus,canon_status,canon_tier,priority,inclusion_rationale,epistemic,notes,description,search_document,created_at,updated_at) FROM 'db/album.csv' WITH (FORMAT csv, HEADER true)
-SET session_replication_role = default;
-SQL
-```
-
-Verified 2026-07-01 against a scratch database: restores with zero errors,
-100 albums / 567 people / 666 tracks / 670 performances / 20 labels, no
-orphaned foreign keys.
-
-If the model you're testing works better from flat files than a live Postgres
-connection, this SQL is also straightforward to re-export as JSON/CSV per table
-— that conversion itself is a fair thing to let the model do, or to do for it,
-depending on what you're trying to measure.
+`db/` retains the raw Postgres schema + dump the contract was generated from, kept
+purely as a reference trail. You do **not** need it to build, and restoring it is
+not part of the task. (It's how the contract was produced, via the reference
+project's `mccoy-tyner` pipeline; `db/album.csv` + `db/person.csv` carry the `album`
+and `person` tables with a pgvector embedding column stripped — irrelevant here.)
 
 ## Using this with a model (e.g. Claude Fable 5)
 
 Suggested framing when you hand this over:
 
 > I'm going to give you a complete spec (`BRIEF.md`), a locked visual identity
-> (`style-guide.md` + `brand/`), and a full database dump of real, curated data
-> (`db/`). Build the app described in the brief from scratch: propose your
-> stack, design the data-serving architecture, and build the UI/UX and the
-> Personnel Network graph yourself. A reference implementation already exists
-> but isn't part of this packet — I want to see your independent execution, not
-> a reproduction. Ask me anything the brief doesn't answer, then go.
+> (`style-guide.md` + `brand/`), and the real, curated data as a ready-to-use JSON
+> contract (`data/`). The data plan is settled — you load the provided JSON, you
+> don't design a data layer or restore a database. Propose your framework, graph
+> library, and hosting, then build the UI/UX and the Personnel Network graph
+> yourself. A reference implementation already exists but isn't part of this packet
+> — I want your independent execution, not a reproduction. Ask me anything the
+> brief doesn't answer, then go.
 
 Attach or paste in the full contents of this directory (or point the model at
 it if it has repo/file access) along with that framing.
 
 ## Provenance
 
-Data dump pulled directly from the `_jazzcanon_ro` read-only role against the
-production database on 2026-07-01 — the same data the shipped site runs on,
-current as of that date. This is a point-in-time snapshot; re-run the dump
-(see the reference site's `mccoy-tyner` scripts if you need a refresh) before
-a future test run if meaningful time has passed and the canon has grown.
+The `data/` contract is a point-in-time snapshot published 2026-07-03 by the
+reference project's `mccoy-tyner` pipeline (`scripts/publish.sh`), generated
+directly from the `_jazzcanon` source of truth — the same data the shipped site
+runs on. To refresh for a future test run (if the canon has grown), re-run
+`publish.sh` and copy the new `snapshots/canon-<date>/*.json` into `data/`. The
+`db/` dump is an older (2026-07-01) provenance copy.

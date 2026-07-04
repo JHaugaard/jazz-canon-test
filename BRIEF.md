@@ -5,17 +5,20 @@
 **Intended audience:** a model under evaluation (e.g. Claude Fable 5, or any other
 LLM/agent) tasked with building this app independently.
 
-This document defines *what* to build. Stack, framework, serving model, and hosting
-are open decisions — propose them with rationale. The spec below is binding on
-everything else.
+This document defines *what* to build. Framework, graph library, and hosting are
+open decisions — propose them with rationale. **The data plan is settled and given**
+(see §6): the dataset arrives as a ready-to-use static JSON contract, loaded at
+build time — that is not a decision to make or a discriminator we are testing. The
+spec below is binding on everything else.
 
 **Context you should know:** a working reference implementation of this app already
 exists and has shipped. It is intentionally not included here. Your job is to
 develop the concept, the UI/UX, and the Personnel Network graph independently from
 this spec and the data you're given — not to reproduce someone else's screens.
-You have one real advantage the original build didn't start with: direct access to
-the full, already-curated database (see §6) from day one, rather than building the
-data pipeline first.
+You have one real advantage the original build didn't start with: the data arrives
+**already published as a clean static contract** (see §6) — no database to restore,
+no export pipeline to build. Spend your effort on the UI/UX and the Personnel
+Network graph, which is where this evaluation is looking.
 
 ---
 
@@ -23,7 +26,7 @@ data pipeline first.
 
 The Jazz Canon is a curated set of ~100 canonical jazz albums (post-bebop through
 pre-Fusion, ~1949–1972) with track-level personnel records for every album. The data
-is fully built and provided to you as a database dump (see §6).
+is fully built and provided to you as a ready-to-use static data contract (see §6).
 
 The app is a **personal discovery tool** — for exploring the music, the musicians,
 and the web of collaboration that defined an era. It is read-only, single-user in
@@ -130,7 +133,7 @@ never overwhelming because the viewport shows only what is temporally nearby.
 - Era band labels are always readable regardless of scroll position.
 
 **Album card (minimal):**
-- Cover art (primary image from `album_art` table, `is_primary = true`)
+- Cover art (each album's `artUrl` in the contract — already the primary image)
 - Title
 - Artist name
 - Year badge overlaid on the cover art (bottom-left)
@@ -176,8 +179,8 @@ and continue browsing without losing their timeline position.
      sourced facts.
 
 4. **Recording info**
-   - Recording dates (`recording_dates_text`)
-   - Studio name(s) (from session → studio join)
+   - Recording dates (`recordingDates`)
+   - Studio name(s) (`studios` array — already resolved in the contract)
 
 5. **Full tracklist with per-track personnel**
    - Each track: track number, title, duration (if available)
@@ -242,20 +245,32 @@ to use any specific library.
 
 ---
 
-## 6. Database Access
+## 6. The Data (a ready-to-use contract)
 
-You are given **direct, full access to the real, already-curated dataset** — no
-DB credentials required, no live connection needed:
+You are given the dataset **already published as a static JSON contract** — the
+same data, in the same shape, that the shipped reference app consumes. There is
+**no database to restore and no export pipeline to build**: how the data is served
+is settled (static JSON, loaded at build time), and that is deliberately not one of
+your decisions. Load these three files from `data/`:
 
-- `db/schema.sql` — full DDL for the `_jazzcanon` schema (tables, views, types,
-  constraints) as it exists in production.
-- `db/data.sql` — a complete data dump of that schema, current as of 2026-07-01.
+| File | Shape | What it carries |
+|------|-------|-----------------|
+| `data/albums.json` | array of 100 albums | `id`, `title`, `artist`, `year`, `label`, `catalog`, `style`, `styleCode`, `artUrl` (primary cover art), `appleAlbumId` |
+| `data/details.json` | object keyed by album `id` | per album: `description` (editorial prose), `recordingDates`, `leader`, `studios` (array), `tracks[]`, and a de-duplicated album-level `personnel[]`. Each track is `{ n, title, side, duration, appleTrackId, e, personnel[] }`. Every personnel entry carries `name`, `instrument`(s), and `e` — the `obs`/`inf`/`unk` epistemic label. |
+| `data/graph.json` | `{ people, edges }` | `people`: map of personId → name (everyone who performed). `edges`: one per person-album, `{ p: personId, a: albumId, entries: [{ instrument, e }] }`. This is the backing data for the Personnel Network (§5.3). |
 
-Restore both into a local Postgres instance (`psql your_db < db/schema.sql` then
-`< db/data.sql`, or equivalent for whatever database you choose to use — you are
-not required to use Postgres). From there, the data-serving architecture
-(live queries, a build-time static export, GraphQL, whatever fits your stack) is
-entirely your design decision.
+`data/MANIFEST` records the snapshot date and row counts (100 albums / 567 people
+/ 666 tracks / 670 performances).
+
+**Field-name note:** where §5 refers to a database column (e.g.
+`recording_dates_text`, `apple_album_id`, `album.description`), the contract's field
+is the camelCase equivalent above — the JSON has already resolved the joins and
+picked the primary cover art for you.
+
+> **Provenance (not needed to build):** `db/` still holds the raw Postgres schema +
+> dump the contract was generated from, kept only as reference. You do **not**
+> restore it — `data/*.json` is the interface. The contract is produced by the
+> reference project's `mccoy-tyner` pipeline (`scripts/publish.sh`).
 
 ---
 
@@ -266,11 +281,21 @@ rationale, before or at the start of implementation.
 
 | Decision | Notes |
 |----------|-------|
-| **Database** | Postgres is what the dump targets; you may migrate the schema to another engine if you have a good reason. |
-| **Data-serving model** | Live queries, build-time static export, or something else. Either is acceptable. |
 | **JavaScript framework** | Your choice. |
-| **Graph rendering approach** | A force-directed graph library is a strong fit for §5.3, but not mandated. |
-| **Hosting** | Your choice — doesn't need to match any particular platform. |
+| **Graph rendering library** | A force-directed graph library is a strong fit for §5.3, but not mandated. See the integration note below. |
+| **Hosting** | Your choice — a static host is the natural fit for a build-time-data app. |
+
+**Settled — do NOT re-litigate (these are given, not tested):**
+
+- **Data-serving model** — a static JSON contract loaded at build time (§6). No
+  live database, no runtime backend, no export pipeline to design.
+- **Graph ↔ framework integration** — the framework owns the *container* (the
+  `<svg>` element, its sizing and lifecycle); the graph library owns everything
+  *inside* it (nodes, edges, the simulation). The framework creates an empty SVG
+  and hands a reference to the graph library on mount; reactivity bridges prop
+  changes to the library's update methods. Do **not** render the same SVG child
+  elements from both the framework's templating and the graph library — that
+  conflict is a known dead-end, so the pattern is given rather than tested.
 
 ---
 
@@ -293,7 +318,7 @@ rationale, before or at the start of implementation.
 
 ## 9. Reference
 
-**Database dump:** `db/schema.sql` + `db/data.sql` (see §6)
+**Data contract:** `data/albums.json` + `data/details.json` + `data/graph.json` (see §6). Raw DB dump kept as provenance only in `db/`.
 **Brand / visual identity:** `style-guide.md` + `brand/` (logo mark, favicon,
 lockups) — treat these as a fixed constraint, not a starting point to redesign.
 **Genre definitions / scope rules:** `docs/genre-definitions.md`

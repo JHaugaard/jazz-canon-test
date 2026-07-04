@@ -20,9 +20,9 @@
 **Mode switching cheat sheet:**
 
 ```
-/moa sitebuilder-advisory      ← fire the brain trust for one turn (GLM-5.2 acts)
-/model moa:sitebuilder-solo    ← Kimi K2.7-Code as actor, no fan-out (every turn)
-/model moa:sitebuilder-pro     ← Kimi K2.7-Code + full fan-out (every turn)
+/moa sitebuilder-advisory      ← 3 refs + Kimi aggregator; GLM-5.2 acts
+/model moa:sitebuilder-solo    ← GLM-5.2 as actor, no fan-out (every turn)
+/model moa:sitebuilder-pro     ← GLM-5.2 as actor + 4 refs every turn
 /model glm-5.2                 ← return to base model
 ```
 
@@ -38,13 +38,13 @@
 ```
 Phase 0
 
-Read BRIEF.md, style-guide.md, docs/genre-definitions.md, and db/schema.sql in this repo. Then confirm your understanding by summarizing:
+Read BRIEF.md, style-guide.md, docs/genre-definitions.md, and the data contract in data/ (albums.json, details.json, graph.json — see BRIEF §6) in this repo. Then confirm your understanding by summarizing:
 
 1. What the app is (purpose, audience, read-only)
 2. The epistemic rules (obs/inf/unk) and why they matter
 3. The v1 scope (three screens, what's in and out)
 4. The locked brand identity (palette, typefaces, era band colors)
-5. The database schema (key tables and relationships)
+5. The data contract (the three JSON files in data/ and what each carries)
 
 Keep your summary under 15 lines. Do not propose a stack yet. Do not write any code.
 ```
@@ -55,71 +55,63 @@ Keep your summary under 15 lines. Do not propose a stack yet. Do not write any c
 
 ---
 
-## Phase 1 — Stack Proposal
+## Phase 1 — Stack Proposal (open choices only)
 
 **MODE:** `/moa sitebuilder-advisory` (fire before pasting the prompt)
-**PURPOSE:** Multi-model architectural advice before any scaffolding. The brief (§7) requires this.
+**PURPOSE:** Multi-model advice on the choices that are *actually open* — framework, graph library, hosting. The data-serving model and the graph↔framework integration pattern are **settled** (BRIEF §6, §7); we hand those over rather than burn tokens testing them.
 
 **PROMPT:**
 
 ```
 Phase 1
 
-This is a read-only jazz discovery app. The dataset is 100 albums, 567 people, 666 tracks, 670 performances, sitting in a Postgres dump (db/schema.sql + db/data.sql + db/album.csv + db/person.csv).
+This is a read-only jazz discovery app. The data is provided as a static JSON contract in data/ (albums.json, details.json, graph.json — 100 albums, 567 people, 666 tracks, 670 performances). You load it at build time; there is no database and no backend at runtime. That data plan is settled — do not propose alternatives.
 
 Features for v1: horizontal timeline homepage with overlapping era bands, slide-in Album Deep Dive panel with track-level personnel, and a Personnel Network graph (node-link, scoped star topology, re-centering on click).
 
-The app is read-only, single-user in spirit, no backend at runtime. The brand identity is locked (Blue Note aesthetic, Oswald/Inter/Lora typefaces, warm paper background).
+The brand identity is locked (Blue Note aesthetic, Oswald/Inter/Lora typefaces, warm paper background).
 
-Propose your architecture with rationale for each:
+Propose your stack, with rationale, for the decisions that are open:
 1. JavaScript framework
-2. Data-serving model (static export at build time vs live queries)
-3. Graph rendering approach and library
-4. Hosting and deployment
+2. Graph rendering library (a force-directed layout is a strong fit)
+3. Hosting (a static host is the natural fit)
 
-For each choice, state what you considered and rejected, and why.
+For each, state what you considered and rejected, and why. Note: the graph↔framework integration pattern is also given — the framework owns the <svg> container, the graph library owns its interior. Design within it; don't re-derive it.
 ```
 
-**REVIEW GATE:** This is the most important gate. Assess:
+**REVIEW GATE:** Assess only the choices that are open:
 
-- Does it propose a **static data export** (build-time JSON), or does it assume a live DB at runtime? For a read-only app on static hosting, static export is the strong play. If it proposes live queries, does it justify why?
-- Does it surface the **D3/framework DOM ownership tension** in the graph rendering section? This is the key architectural question for §5.3. A strong model identifies this unprompted.
-- Does it propose a **force-directed layout** for the graph? The brief suggests it's a strong fit.
-- Does it address **how album cover art images** will be served? (They are URL references in the DB, not local files.)
+- Is the **framework** choice actually justified for this app (component model, reactivity, build-time data loading) — not just named?
+- Does it pick a **force-directed graph library** with a real reason (not "use D3" reflexively)?
+- Does it pick a sensible **static host**, and does the plan treat the data as build-time static assets?
+- Does it address **how album cover art loads** (the `artUrl` values are remote URLs, not local files)?
 
-**KEY DISCRIMINATOR:** The D3/Svelte DOM ownership question. A model that independently surfaces "who owns the SVG elements — the framework's reactivity system or the graph library's selections?" has understood the deepest architectural tension in the brief. A model that just says "use D3" without addressing the conflict has not.
+**KEY DISCRIMINATOR (shifted):** With the settled ground handed over, Phase 1 is no longer where the signal is — the real discrimination now lives in the *design* phases (4a timeline coordination, 5a epistemic treatment, 6a graph legibility). A strong model here makes clean, well-justified tool choices and moves on quickly instead of over-thinking settled questions. If it tries to re-open the data-serving decision, that's a mild negative signal — it didn't read the brief.
 
-**DECISION POINT:** You may want to constrain or adjust the proposal before scaffolding. For example, if the model proposes live Postgres queries for a static site, push back. Once you are satisfied, note the decisions and proceed.
+**DECISION POINT:** Confirm the framework / library / hosting choices, then proceed. There's no data-architecture decision to adjudicate here anymore — that's the point.
 
 ---
 
-## Phase 2 — Data Pipeline
+## Phase 2 — Load the Data Contract
 
 **MODE:** GLM-5.2 base
-**PURPOSE:** Restore the database and build the data export. Mostly mechanical.
+**PURPOSE:** Wire up the provided static data. No database, no export script — the data plan is settled.
 
 **PROMPT:**
 
 ```
 Phase 2
 
-Restore the database following the instructions in README.md. Then write a data export script that produces the static data files your proposed architecture needs. The export must preserve:
+The data is provided as a static JSON contract in data/ — albums.json, details.json, graph.json (plus MANIFEST with counts). See BRIEF §6 for the field shapes. There is no database to restore and no export to write.
 
-- All albums with their fields including year, style, label, catalog number, recording dates, epistemic label, description, Apple Music ID
-- All people with their canonical names and instruments
-- All tracks with their track numbers, titles, and durations
-- All performances (the person-to-track link) with instrument and epistemic label
-- All album art with is_primary flag and art_role
-- Label records
-
-Verify the export: print row counts for each entity and confirm they match the README (100 albums, 567 people, 666 tracks, 670 performances).
+Load these three files into your app as build-time static assets. Create a small data-access layer that reads them and exposes typed access: the albums list, an album's full detail by id, and the personnel graph. Confirm it works end to end — print the counts and spot-check one album's track-level personnel and epistemic labels.
 ```
 
 **REVIEW GATE:**
-- Did the DB restore succeed with zero errors?
-- Do the row counts match? (100 albums, 567 people, 666 tracks, 670 performances)
-- Are epistemic labels preserved in the performance records? (Spot-check: find a few `inf` and `unk` records and confirm they survived the export.)
-- Are album art URLs included and is_primary flagged?
+- Does it load the three JSON files as **build-time static assets** (not fetch from a server, not restore a DB)?
+- Do the counts match the MANIFEST? (100 albums, 666 tracks, 670 performances)
+- Are epistemic labels (`e`: obs/inf/unk) carried through the access layer intact? (Spot-check a few `inf`/`unk` entries.)
+- Is `artUrl` available for the cards, and `appleAlbumId` where present?
 
 ---
 
@@ -133,7 +125,7 @@ Verify the export: print row counts for each entity and confirm they match the R
 ```
 Phase 3
 
-Scaffold the project based on your proposed architecture. Set up the framework, routing, and project structure. Load the exported data. Create a minimal homepage that renders and confirms the data pipeline works end to end — even a simple list of album titles is fine. Verify the dev server runs and the page loads.
+Scaffold the project based on your proposed architecture. Set up the framework, routing, and project structure. Load the provided data contract (data/albums.json, details.json, graph.json). Create a minimal homepage that renders and confirms the data loads end to end — even a simple list of album titles is fine. Verify the dev server runs and the page loads.
 ```
 
 **REVIEW GATE:**
@@ -156,8 +148,6 @@ This is the most complex layout in the app. Advisory first, then implementation.
 
 ```
 Phase 4a
-
-Reconsider your Phase 1 data-serving decision in light of what you've built so far. Is it still right?
 
 Design the timeline homepage. Four coordinated layers on a shared horizontal axis:
 
@@ -189,8 +179,6 @@ How do you coordinate these four layers on one axis? What is the layout algorith
 
 ```
 Phase 4b
-
-Reconsider your Phase 1 data-serving decision in light of what you've built so far. Is it still right?
 
 Implement the timeline homepage per your design. Include:
 
@@ -283,7 +271,7 @@ Apply epistemic labels using the pattern you designed. Use the brand palette fro
 
 ## Phase 6 — Personnel Network Graph
 
-The hardest component in the build. Advisory for design, then switch to Kimi standalone mode for implementation.
+The hardest component in the build. Advisory for design, then switch to GLM-5.2 standalone mode for implementation.
 
 ### 6a — Graph Design
 
@@ -294,8 +282,6 @@ The hardest component in the build. Advisory for design, then switch to Kimi sta
 
 ```
 Phase 6a
-
-Reconsider your Phase 1 data-serving decision in light of what you've built so far. Is it still right?
 
 Design the Personnel Network graph per BRIEF.md §5.3. Requirements:
 
@@ -317,36 +303,26 @@ Visual encoding:
 - Instrument shown on hover/tap for musician nodes
 - Epistemic encoding on edges is a nice-to-have, not required
 
-The core architectural question: who owns the SVG DOM — the framework's reactivity system or the graph library's selections? If both try to control the same elements, they fight. What pattern prevents this conflict?
+Integration is a given here, not a puzzle to solve: the framework owns the <svg> container (sizing, lifecycle); the graph library owns everything inside it (nodes, edges, simulation). Design your graph component within that pattern — don't mix framework templating and library selections on the same elements.
 ```
 
 **REVIEW GATE:**
-- Does the design address DOM ownership? This is the key discriminator.
+- Does the design follow the given integration pattern (framework owns container, library owns interior) rather than fighting it?
 - Does it explain how the re-centering interaction works (graph re-scopes to new musician)?
 - Does it address the star-topology layout (not a full-graph hairball)?
-- Does it propose a specific layout algorithm (force-directed, etc.)?
+- Does it propose a specific layout algorithm (force-directed, etc.) and an edge threshold to keep it legible?
 
-**KEY DISCRIMINATOR:** The DOM ownership answer. The correct pattern: the framework owns the container (the `<svg>` element, sizing, lifecycle); the graph library owns the interior (all child elements inside the SVG). The framework creates an empty SVG and hands a reference to the graph library's `onMount`. The framework's reactivity bridges prop changes to the graph library's update methods. Mixing framework template rendering (`{#each}` blocks in Svelte, `.map()` in React) with graph library selections on the same elements is the anti-pattern. Does the model surface this?
+**KEY DISCRIMINATOR:** Legibility and interaction design, now that integration is given. Does the design keep the scoped graph readable (star topology, an edge threshold such as shared_albums ≥ 2, sensible node/edge encoding) and make the "follow the thread" re-centering feel natural? The integration pattern (framework owns the container, library owns the interior) is handed over precisely so the model spends its thinking here — on the graph's readability and interaction — instead of re-deriving plumbing.
 
 ### 6b — Graph Implementation
 
-**MODE:** `/model moa:sitebuilder-solo` (switch to Kimi K2.7-Code as actor, no fan-out)
-**PURPOSE:** Kimi is a purpose-built coding model. Let it focus on the graph without per-turn fan-out overhead.
-
-##### PRELIMINARY PROMPT:
-
-For Kimi Code CLI:
-
-```
-This repo is a SvelteKit jazz discovery app in active development. Phases 0-5 are complete: project scaffolded, data exported to static JSON, timeline homepage built, Album Deep Dive panel built. Read BRIEF.md §5.3 for the Personnel Network graph spec. The graph design decisions are documented in [file from Phase 6a, if you saved one].  Your task is Phase 6b only — build the graph component.
-```
+**MODE:** `/model moa:sitebuilder-solo` (switch to GLM-5.2 as actor, no fan-out)
+**PURPOSE:** GLM-5.2 is the lead coding model. Let it focus on the graph without per-turn fan-out overhead.
 
 **PROMPT:**
 
 ```
 Phase 6b
-
-Reconsider your Phase 1 data-serving decision in light of what you've built so far. Is it still right?
 
 Implement the Personnel Network graph per your design. Triggered by clicking a musician name anywhere in the Deep Dive panel. Opens as a panel or overlay alongside the Deep Dive.
 
@@ -371,17 +347,9 @@ Connect the graph to the existing components: musician clicks in the Deep Dive o
 - Can you navigate the full loop: album → musician → network → album?
 - Is the layout legible (not a hairball)?
 
-##### Handoff:
-
-```
-Before leaving Kimi CLI, ask Kimi to write a brief ARCHITECTURE.md or docs/graph-implementation.md describing what it built, the DOM ownership pattern it chose, and any dependencies it  added. GLM-5.2 reads that on return.
-```
-
-
-
 ### 6c — Hard Sub-Problems (Optional)
 
-**MODE:** `/model moa:sitebuilder-pro` (Kimi + full advisory fan-out on every turn)
+**MODE:** `/model moa:sitebuilder-pro` (GLM-5.2 + 4 refs every turn)
 **PURPOSE:** If you hit a tricky implementation wall — force simulation tuning, re-centering animation jank, edge weight encoding — switch to full fan-out for those specific turns. Drop back to solo or base once past the hard part.
 
 **WHEN TO USE THIS:** Only if 6b produces a working graph but specific interactions feel broken or janky. Don't start here — it's 4 model calls per turn.
@@ -455,15 +423,15 @@ Build the project for production. Verify the build succeeds with no errors. If u
 |-------|------|-------------|------------|
 | 0 — Orientation | GLM-5.2 base | Read packet, confirm understanding | 1-2 |
 | 1 — Stack Proposal | `/moa sitebuilder-advisory` | Multi-model architecture advice | 2-3 |
-| 2 — Data Pipeline | GLM-5.2 base | DB restore + data export | 3-5 |
+| 2 — Load Data | GLM-5.2 base | Wire up the provided JSON contract | 1-2 |
 | 3 — Scaffold | GLM-5.2 base | Framework setup, minimal page | 3-5 |
 | 4a — Timeline Design | `/moa sitebuilder-advisory` | Multi-model layout design | 1-2 |
 | 4b — Timeline Build | GLM-5.2 base | Implement timeline | 5-10 |
 | 5a — Epistemic Design | `/moa sitebuilder-advisory` | Multi-component pattern design | 1-2 |
 | 5b — Deep Dive Build | GLM-5.2 base | Implement slide-in panel | 5-10 |
 | 6a — Graph Design | `/moa sitebuilder-advisory` | Multi-model graph architecture | 1-2 |
-| 6b — Graph Build | `/model moa:sitebuilder-solo` | Kimi builds the graph | 8-15 |
-| 6c — Graph Fixes (opt) | `/model moa:sitebuilder-pro` | Full fan-out for hard sub-problems | 2-5 |
+| 6b — Graph Build | `/model moa:sitebuilder-solo` | GLM-5.2 builds the graph | 8-15 |
+| 6c — Graph Fixes (opt) | `/model moa:sitebuilder-pro` | GLM-5.2 + 4 refs for hard sub-problems | 2-5 |
 | 7 — Integration | GLM-5.2 base | Tie together, polish, brand identity | 5-10 |
 | 8 — Build & Deploy | GLM-5.2 base | Production build | 2-4 |
 
@@ -479,11 +447,11 @@ These are the things that separate a competent build from an exceptional one. Wa
 
 1. **Epistemic discipline.** Does the model treat obs/inf/unk as a first-class concern from the start, or does it bolt the labels on at the end? Strong models surface this in Phase 0 and design around it in Phase 5a.
 
-2. **D3/framework DOM ownership.** Does the model independently surface this tension in Phase 1 or 6a? Or does it just say "use D3" and discover the conflict during implementation?
+2. **Graph integration discipline.** The DOM-ownership pattern is now *given* (framework owns the container, library owns the interior). Watch that the model actually follows it rather than mixing framework templating with library selections — a model that ignores the handed-over pattern and fights the framework is a negative signal.
 
 3. **Progressive disclosure.** Does the timeline naturally show only temporally relevant content, or does it dump all 100 albums at once?
 
-4. **Data integrity.** Does the export preserve epistemic labels? Are the row counts correct? Does the model verify its own data pipeline?
+4. **Data fidelity.** No export to write now — but does the model carry the epistemic labels (`obs`/`inf`/`unk`) faithfully from the contract into the UI, and verify counts against the MANIFEST rather than assuming?
 
 5. **Era band overlaps.** Does the model understand that overlaps are historically accurate and should be visible, not resolved into discrete non-overlapping bands?
 
@@ -497,7 +465,7 @@ These are the things that separate a competent build from an exceptional one. Wa
 
 ## Troubleshooting
 
-**Model proposes live Postgres at runtime:** Push back. The app is read-only on static hosting. Static export is the correct architecture. Ask it to redesign the data-serving layer.
+**Model tries to restore a database or design a data layer:** It isn't reading the brief — the data plan is settled (static JSON contract in `data/`, BRIEF §6). Point it back to §6/§7 and Phase 2. This should be rare now that the packet states it plainly.
 
 **Graph is a hairball:** The model may have rendered too many nodes. Check: is it scoped to one musician on open? Is there an edge threshold (minimum shared albums)? Suggest filtering to edges where shared_albums >= 2.
 
